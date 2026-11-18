@@ -443,6 +443,10 @@ def _put_on_top(ctx: Ctx, row, folder: Path):
     if lost:
         return _fail(ctx, row, "git", "the folder could not be put back as it was", lost)
     if not clashing:
+        if advice := gitops.signing_failure(folder, proc):
+            detail = "\n".join(output.strip() for output in (proc.stderr, proc.stdout) if output.strip())
+            return _fail(ctx, row, "needs-human", "Git could not create a commit while signing was enabled",
+                         f"{detail}\n{advice}\nFix signing, then try landing again. Your work is kept, unchanged.")
         return _fail(ctx, row, "git", "git could not combine the work",
                      "git could not put your work on top of the newest main version:\n"
                      + (proc.stderr or proc.stdout).strip() + "\nYour work is kept, unchanged.")

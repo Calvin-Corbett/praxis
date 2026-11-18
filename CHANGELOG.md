@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Report Git signing failures during checks and landings without treating them as merge conflicts or counting them against the agent.
+
 - Explain how to diagnose an unusable parent Git repository and explicitly initialize a separate project.
 - Preserve Git’s commit error and explain how to fix signing or make the setup commit yourself.
 

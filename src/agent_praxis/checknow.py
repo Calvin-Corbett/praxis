@@ -92,11 +92,15 @@ def _check(ctx: Ctx, row, token: str | None, scratch: str, unsaved: str) -> int:
         f"Checking {name}'s saved work on top of the newest {main} (commit {base[:10]}), in Praxis's scratch "
         f"folder {folder}. Nothing lands, and {name}'s folder and branch are not touched.{unsaved}"
     )
-    clash = _build(ctx, folder, base, tip)
-    if clash is not None:
+    try:
+        clash = _build(ctx, folder, base, tip)
+    except PraxisError as error:
+        ctx.say(f"NOT checked: {error}\nNothing landed and the agent's work was not changed.")
+        return NEEDS_THE_HUMAN
+    if clash:
         ctx.say(
             f"NOT checked: {name}'s saved work does not fit on top of the newest {main}"
-            + (": it clashes in\n" + "\n".join(f"  - {p}" for p in clash) if clash else ".")
+            + ": it clashes in\n" + "\n".join(f"  - {p}" for p in clash)
             + f"\nUpdate your folder first (in it, run `git {ctx.cfg.land_method} {main}` and fix the files "
             "listed), then check again. `praxis land` would be refused the same way."
         )
@@ -130,7 +134,8 @@ def _build(ctx: Ctx, folder: Path, base: str, tip: str) -> list[str] | None:
         proc = L._past_generated_clashes(
             ctx, folder, gitops.git([*who, "rebase", "-q", "--onto", base, fork, tip], folder, check=False)
         )
-        if proc.returncode != 0 and fork:  # as a landing does: once more with the commits joined into one
+        if proc.returncode != 0 and fork and gitops.conflicted_files(folder):
+            # As in a landing, retry a conflict once with the commits joined into one.
             gitops.abort_operation(folder)
             joined = gitops.git(
                 [*who, "commit-tree", f"{tip}^{{tree}}", "-p", fork],
@@ -150,6 +155,10 @@ def _build(ctx: Ctx, folder: Path, base: str, tip: str) -> list[str] | None:
         return None
     clashing = gitops.conflicted_files(folder)
     gitops.abort_operation(folder)
+    if not clashing:
+        detail = "\n".join(output.strip() for output in (proc.stderr, proc.stdout) if output.strip())
+        advice = gitops.signing_failure(folder, proc)
+        raise PraxisError("\n".join(filter(None, ("Git could not prepare the work for checking.", detail, advice))))
     return clashing
 
 

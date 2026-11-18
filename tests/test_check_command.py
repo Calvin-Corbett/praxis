@@ -154,3 +154,30 @@ def test_an_agent_that_is_not_working_cannot_be_checked(project):
 
 def test_the_agent_rules_say_to_check_before_landing():
     assert "run `praxis check <your-name>` before `praxis land`" in instructions.BODY
+
+
+def test_unattended_signer_failure_keeps_work_and_does_not_count_as_a_conflict(project):
+    new_agent(project, "alice", "scripts/player.gd", "extends Node\nvar speed = 11\n")
+    saved = save(project, "alice")
+    land(project, "bob", "notes/todo.txt", "main advanced\n")
+    main = git(project, "rev-parse", "main")
+    agent = folder(project, "alice")
+
+    git(project, "config", "commit.gpgsign", "true")
+    git(project, "config", "gpg.format", "ssh")
+    git(project, "config", "user.signingkey", "key::ssh-ed25519 AAAA")
+    git(project, "config", "gpg.ssh.program", "praxis-test-no-such-signer")
+
+    for command in ("check", "land"):
+        code, output = praxis(command, "alice")
+        assert code != 0, output
+        assert "praxis-test-no-such-signer" in output, output
+        assert "commit.gpgsign=true" in output, output
+        assert "does not fit" not in output and "clashes in" not in output, output
+        assert git(project, "rev-parse", "main") == main
+        assert git(agent, "rev-parse", "HEAD") == saved
+        assert git(agent, "branch", "--show-current") == "praxis/alice"
+        assert git(agent, "status", "--porcelain") == ""
+        assert git(project, "config", "--get", "commit.gpgsign") == "true"
+
+    assert "paused" not in praxis("status")[1]
