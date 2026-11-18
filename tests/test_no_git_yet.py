@@ -229,3 +229,39 @@ def test_with_git_lfs_big_binary_types_are_kept_in_lfs(tmp_path, monkeypatch):
     assert pointer.startswith(b"version https://git-lfs"), "the picture was not stored in LFS"
     after = snapshot(root)
     assert all(after[name] == data for name, data in before.items())
+
+def test_invalid_parent_marker_explains_how_to_create_an_independent_repo(tmp_path, monkeypatch):
+    parent = tmp_path / "Workspace"
+    root = make(parent / "Game Source", {"package.json": "{}"})
+    marker = parent / ".git"
+    marker.mkdir()
+    monkeypatch.chdir(root)
+
+    code, out = praxis("init")
+    assert code != 0
+    assert f'git -C "{parent}" status' in out
+    assert f'git -C "{root}" init' in out
+    assert marker.is_dir()
+    assert not (root / ".git").exists()
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_init_explains_signing_failure_without_disabling_signing(tmp_path, monkeypatch, existing):
+    root = make(tmp_path / "Game Source", {"package.json": "{}"})
+    if existing:
+        git(root, "init")
+        git(root, "add", "package.json")
+        git(root, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "Baseline")
+    with open(os.environ["GIT_CONFIG_GLOBAL"], "a", encoding="utf-8") as cfg:
+        cfg.write('[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = praxis-test-no-such-signer\n')
+    monkeypatch.chdir(root)
+
+    code, out = praxis("init")
+    assert code != 0
+    assert "failed to write commit object" in out
+    assert "praxis-test-no-such-signer" in out
+    assert "commit.gpgsign=true" in out
+    assert "praxis init --no-commit" in out
+    assert git(root, "config", "--get", "commit.gpgsign") == "true"
+    assert (root / ".git").exists() is existing
+    assert (root / "praxis.toml").exists() is existing

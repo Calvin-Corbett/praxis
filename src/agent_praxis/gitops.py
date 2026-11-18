@@ -179,6 +179,23 @@ def sign_args(cwd: Path | str) -> list[str]:
     return ["-S"] if proc.stdout.strip() == "true" else []
 
 
+def explain_init_signing_failure(cwd: Path, error: GitError, recovery: str) -> None:
+    """Add signing guidance to an init commit failure without retrying or changing Git settings."""
+    detail = error.proc.stderr or error.proc.stdout or ""
+    if not sign_args(cwd) or not any(
+        marker in detail.lower() for marker in ("sign", "failed to write commit object")
+    ):
+        return
+    raise PraxisError(
+        f"{error}\n"
+        "Git is configured to sign commits (commit.gpgsign=true). Check your signing key, "
+        "signing program and any prompt it needs to open. "
+        "Use `git config --show-origin --get commit.gpgsign` to find the setting.\n"
+        f"{recovery} Retry after fixing signing, or use `praxis init --no-commit` "
+        "and make the commit yourself with the signing choice you intend."
+    ) from error
+
+
 def forget_cached_answers() -> None:
     """Called at the start of every praxis command, so nothing remembered outlives the command."""
     _IDENTITY.clear()

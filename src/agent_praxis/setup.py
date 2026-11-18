@@ -129,5 +129,10 @@ def _commit_setup(root: Path, cfg: Config, say, ignored: set[str]) -> None:
         say(f"Did not commit the setup files: the main folder is {where}, not on {cfg.main_branch}.")
         say("Commit praxis.toml, AGENTS.md and CLAUDE.md to the main branch yourself, so every agent folder gets them.")
         return
-    if gitops.commit(root, "Set up Praxis for several AI agents", paths=files):
+    try:
+        committed = gitops.commit(root, "Set up Praxis for several AI agents", paths=files)
+    except gitops.GitError as error:
+        gitops.explain_init_signing_failure(root, error, "The setup files were kept for you to commit.")
+        raise
+    if committed:
         say(f"Committed {', '.join(files)}, so every agent's folder gets them.")

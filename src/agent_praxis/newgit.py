@@ -106,8 +106,13 @@ def refuse_reason(here: Path) -> str | None:
         pass
     for folder in (here, *here.parents):
         if (folder / ".git").exists():  # git could not use it (damaged, or not trusted): never make a second one
-            return (f"{folder / '.git'} is already there, but git cannot use it as a project. Praxis will not "
-                    "make a new git project over or inside it. Run `git status` there to see what git says.")
+            detail = (f"{folder / '.git'} is already there, but Git cannot use it as a project. "
+                      f'Run `git -C "{folder}" status` to diagnose it. ')
+            if folder == here:
+                return detail + "Repair the existing Git metadata before retrying Praxis."
+            return (detail + "If this folder belongs to that repository, repair the parent repository first. "
+                    f'If "{here}" is meant to be a separate repository, explicitly run '
+                    f'`git -C "{here}" init` and then rerun `praxis init` from that folder.')
     for folder in list(here.parents)[:4]:
         engines, _a, _c = config.detect(folder)
         if engines and engines != ["Web game"] and not config.detect(here)[0]:
@@ -231,7 +236,13 @@ def _create(here: Path, commit: bool, say, made: list[Path]) -> None:
         made.clear()
         return
     gitops.git(["add", "-A"], here)
-    gitops.git([*gitops.identity_args(here), "commit", "-q", "-m", FIRST_COMMIT], here)
+    try:
+        gitops.git([*gitops.identity_args(here), "commit", "-q", "-m", FIRST_COMMIT], here)
+    except gitops.GitError as error:
+        gitops.explain_init_signing_failure(
+            here, error, "Git’s first commit failed. Praxis will roll back its newly created Git files."
+        )
+        raise
     made.clear()  # the first commit exists: from here on .git holds your saved project and is never removed
     saved = _sizes(here, _z(gitops.git(["ls-files", "-z"], here).stdout))
     say(f"Saved {len(saved)} files ({_size(sum(s for s, _ in saved))}) as the first commit: \"{FIRST_COMMIT}\".")

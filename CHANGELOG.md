@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Explain how to diagnose an unusable parent Git repository and explicitly initialize a separate project.
+- Preserve Git’s commit error and explain how to fix signing or make the setup commit yourself.
+
 ## 0.5.0
 
 This release adds batch landings, reusable check results and a shared limit for heavy jobs.
