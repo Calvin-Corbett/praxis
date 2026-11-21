@@ -369,3 +369,18 @@ def test_real_a_script_named_by_a_windows_path_runs_in_git_bash(project, tmp_pat
     code, out = praxis("run", "--heavy", "bash", str(script))  # started directly, as `praxis run --heavy bash x.sh` is
     assert code == 7 and "Git for Windows' bash instead" in out, out
     assert re.search(r"kernel: (MINGW|MSYS)", _log(project, "*-heavy-*.log"))
+
+
+
+def test_direct_windows_npm_shim_explains_the_executable_workaround():
+    from agent_praxis import shells
+
+    shim = r"C:\Program Files\nodejs\npm.cmd"
+    args = ["npm", "--prefix", "a path & literal", "test"]
+    result = shells.plan(
+        args, {}, r"C:\work", os_name="nt", isfile=lambda _: False,
+        which=lambda word, **_: shim if word == "npm" else None,
+    )
+    assert result.command == args
+    assert shim in result.note
+    assert "node.exe" in result.note and "npm-cli.js" in result.note

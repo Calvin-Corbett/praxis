@@ -94,6 +94,18 @@ def plan(
                 f"Windows' {name} to run instead and found none: install Git for Windows, or write the full "
                 f"path of the {name} you want in the command."
             )
+    if direct and os_name == "nt" and word and not found:
+        shim = _would_run(word, env, str(cwd), False, os_name, which, isfile)
+        if shim and ntpath.splitext(shim)[1].lower() in (".cmd", ".bat"):
+            note = (
+                f'Windows resolves "{word}" to the batch shim {shim} in the shell. '
+                "Pass the underlying executable for a multi-argument Praxis command."
+            )
+            if ntpath.basename(shim).lower() == "npm.cmd":
+                note += (
+                    ' For a standard Node install, use praxis run --heavy -- "<path to node.exe>" '
+                    '"<Node folder>\\node_modules\\npm\\bin\\npm-cli.js" followed by your npm arguments.'
+                )
     if direct:
         program = found or f'"{word}" (Praxis could not find its file before starting it)'
     else:
