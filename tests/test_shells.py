@@ -384,3 +384,18 @@ def test_direct_windows_npm_shim_explains_the_executable_workaround():
     assert result.command == args
     assert shim in result.note
     assert "node.exe" in result.note and "npm-cli.js" in result.note
+def test_windows_npm_shim_uses_node_with_original_arguments():
+    from agent_praxis import shells
+
+    folder = r"C:\Program Files\nodejs"
+    shim = folder + r"\npm.cmd"
+    node = folder + r"\node.exe"
+    npm = folder + r"\node_modules\npm\bin\npm-cli.js"
+    args = ["npm", "--prefix", r"C:\work\a path & literal", "test", "--", "%literal%", ""]
+    result = shells.plan(
+        args, {}, r"C:\work", os_name="nt",
+        which=lambda word, **_: shim if word == "npm" else None,
+        isfile=lambda path: path in {node, npm},
+    )
+    assert result.command == [node, npm, *args[1:]]
+    assert result.program == node
