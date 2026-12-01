@@ -131,6 +131,7 @@ def _parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("run", help="run a heavy job when fewer than heavy_jobs are running")
     s.add_argument("--heavy", action="store_true", required=True, help="queue the command with the project's heavy jobs")
+    s.add_argument("--lane", default="", help="also apply a named limit from heavy_lanes in praxis.toml")
     s.add_argument("job", nargs=argparse.REMAINDER, metavar="command", help="the command to run")
 
     s = sub.add_parser("fullcheck", help="run praxis.toml's full_check on the main version now")
@@ -241,7 +242,7 @@ def run(argv: list[str]) -> int:
             return _setup(ctx, args.agent, again=True)
         elif cmd == "run":
             from agent_praxis import heavy
-            return heavy.run(ctx, args.job)
+            return heavy.run(ctx, args.job, lane=args.lane)
         elif cmd == "fullcheck":
             from agent_praxis import fullcheck
             return fullcheck.command_line(ctx, background=args.background, child=args.in_background, why=args.why)

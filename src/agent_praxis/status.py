@@ -364,12 +364,17 @@ def _heavy_lines(ctx, now: float) -> list[str]:
         out = [f"HEAVY JOBS (at most {ctx.cfg.heavy_jobs} run at once; `praxis run --heavy <command>`)"]
     else:
         return []
+    if ctx.cfg.heavy_lanes:
+        limits = ", ".join(f"{lane}: {cap}" for lane, cap in sorted(ctx.cfg.heavy_lanes.items()))
+        out.append(f"  Resource lane limits: {limits}")
     rule = heavy.rules(ctx.store, jobs)  # jobs of an older Praxis start by that Praxis's rule
     running, waiting = heavy.in_order(jobs, rule)  # the waiting jobs in the order they really start
     kept = heavy.fixed(waiting, rule)
     older = [j for j in waiting if rule.get(j["id"]) == heavy.JOINED]
     for j in sorted(running, key=lambda j: not heavy.is_check(j)):
         who = f"{j['agent']} (landing check)" if heavy.is_check(j) else j["agent"]
+        if lane := heavy.job_lane(ctx.store, j["token"]):
+            who += f" [lane: {lane}]"
         out.append(f"  - running: {who}, started {ago(j['started'], now)}: {j['command']}")
     for j in waiting:
         who = j["agent"]
@@ -379,8 +384,12 @@ def _heavy_lines(ctx, now: float) -> list[str]:
             who += " (an older Praxis: starts when every job that joined before it has)"
         elif heavy.is_check(j):
             who += " (landing check, goes first)" if not older else " (landing check)"
+        if lane := heavy.job_lane(ctx.store, j["token"]):
+            who += f" [lane: {lane}]"
         out.append(f"  - waiting: {who}, joined {ago(j['enqueued'], now)}: {j['command']}")
-    if len(waiting) > 1:
+    if len(waiting) > 1 and ctx.cfg.heavy_lanes:
+        out.append("  (jobs waiting for a full lane leave places available for other lanes)")
+    elif len(waiting) > 1:
         out.append("  (waiting jobs start from the top: a landing check's first, then an agent with nothing running "
                    "before one that has a job running)")
     if kept:

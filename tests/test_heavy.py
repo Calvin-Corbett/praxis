@@ -26,6 +26,13 @@ def _set_limit(project, number: int) -> None:
     )
 
 
+def _set_test_lanes(project) -> None:
+    cfg = project / "praxis.toml"
+    raw = cfg.read_text(encoding="utf-8")
+    assert not any(line.startswith("heavy_lanes") for line in raw.splitlines())
+    cfg.write_text(raw + "\nheavy_lanes = { gpu = 1, cpu = 1 }\n", encoding="utf-8")
+
+
 def _py(code: str) -> list[str]:
     return [sys.executable, "-c", code]
 
@@ -130,6 +137,51 @@ def test_next_heavy_job_waits_until_a_slot_opens(project, tmp_path, limit):
         for p in (*holders, waiting):
             if p is not None and p.poll() is None:
                 p.wait(timeout=60)
+
+
+def test_gpu_lane_serializes_gpu_jobs_while_cpu_jobs_use_the_other_place(project, tmp_path):
+    _set_limit(project, 2)
+    _set_test_lanes(project)
+    stop = tmp_path / "release-gpu"
+    sleeper = _py(f"import os, time\nwhile not os.path.exists(r'{stop}'): time.sleep(0.1)")
+    gpu = praxis_process(project, "run", "--heavy", "--lane", "gpu", *sleeper)
+    waiting = cpu = None
+    store = Store(project / ".git" / "praxis")
+    try:
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline and not any(row["started"] for row in heavy.rows(store)):
+            time.sleep(0.05)
+        assert sum(bool(row["started"]) for row in heavy.rows(store)) == 1
+
+        waiting = praxis_process(project, "run", "--heavy", "--lane", "gpu", *_py("print('second GPU ran')"))
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline and len(heavy.rows(store)) < 2:
+            time.sleep(0.05)
+        assert [bool(row["started"]) for row in heavy.rows(store)] == [True, False]
+        cpu = praxis_process(project, "run", "--heavy", "--lane", "cpu", *_py("print('CPU ran')"))
+        output = cpu.communicate(timeout=30)[0]
+        assert cpu.returncode == 0 and "CPU ran" in output
+        assert gpu.poll() is None and waiting.poll() is None
+        assert [bool(row["started"]) for row in heavy.rows(store)] == [True, False]
+        status_code, status = praxis("status")
+        assert status_code == 0 and "Resource lane limits: cpu: 1, gpu: 1" in status
+        assert status.count("[lane: gpu]") == 2
+
+        stop.write_text("go")
+        assert "second GPU ran" in waiting.communicate(timeout=30)[0]
+        assert waiting.returncode == 0
+    finally:
+        stop.write_text("go")
+        for process in (gpu, waiting, cpu):
+            if process is not None and process.poll() is None:
+                process.wait(timeout=60)
+        store.close()
+
+
+def test_unconfigured_lane_refuses_to_run(project):
+    code, output = praxis("run", "--heavy", "--lane", "gpu", *_py("print('unsafe run')"))
+    assert code != 0 and "Unknown heavy job lane 'gpu'" in output
+    assert "unsafe run" not in output
 
 
 def test_waiting_jobs_start_in_order(project, tmp_path):
@@ -275,6 +327,21 @@ def test_a_heavy_job_inside_a_heavy_job_runs_directly_at_the_limit(project, tmp_
         assert store.rows("SELECT * FROM heavy") == []
     finally:
         store.close()
+
+
+def test_nested_heavy_job_can_reuse_its_lane_but_cannot_switch(project, tmp_path):
+    _set_limit(project, 1)
+    _set_test_lanes(project)
+    for resource, expected, message in (
+        ("gpu", 7, "Already inside a heavy job"),
+        ("cpu", 1, "must use its outer job's lane"),
+    ):
+        inner = ["run", "--heavy", "--lane", resource, sys.executable, "-c", "import sys; sys.exit(7)"]
+        seen = tmp_path / f"{resource}.txt"
+        outer = _praxis_inside(inner, f"open(r'{seen}', 'w').write(r.stdout + r.stderr); raise SystemExit(r.returncode)\n")
+        code, output = praxis("run", "--heavy", "--lane", "gpu", *_py(outer))
+        assert code == expected, output
+        assert message in seen.read_text()
 
 
 def test_status_inside_a_nested_call_shows_only_the_outer_job(project, tmp_path):

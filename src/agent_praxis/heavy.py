@@ -35,7 +35,7 @@ from agent_praxis.store import Store
 POLL_SECONDS = 0.5
 TOKEN_ENV = "PRAXIS_HEAVY_TOKEN"  # set in a heavy job's environment: the job's own token, so a nested call knows
 CHECK_ENV = "PRAXIS_CHECK"  # "1" in the environment of a landing's check command (landing._run_check)
-LIVE_SETTINGS = ("heavy_jobs", "heavy_max", "heavy_min")  # read again from praxis.toml while a job waits
+LIVE_SETTINGS = ("heavy_jobs", "heavy_max", "heavy_min", "heavy_lanes")  # read again from praxis.toml while a job waits
 
 # The rule a waiting job starts by, which depends on the Praxis that started it (see rules):
 JOINED = 0  # strictly in the order the jobs joined: every Praxis before database format 6
@@ -155,22 +155,38 @@ def _forget_dead(store: Store, db, mine: int) -> None:
                 pass
 
 
-def _admit(store: Store, db, mine: int, limit: int) -> tuple[bool, list, list, dict]:
+def job_lane(store: Store, token: str) -> str:
+    """Read the optional lane from the same locked stamp older runners already share."""
+    value = (live.read_stamp(_lock_file(store, token)) or {}).get("lane")
+    return value if isinstance(value, str) else ""
+
+
+def _lane_waiters(store: Store, jobs: list, limits: dict[str, int]) -> set[int]:
+    lanes = {row["id"]: job_lane(store, row["token"]) for row in jobs}
+    active = Counter(lanes[row["id"]] for row in jobs if row["started"])
+    return {
+        row["id"] for row in jobs if not row["started"]
+        and (lane := lanes[row["id"]]) in limits and active[lane] >= limits[lane]
+    }
+
+
+def _admit(store: Store, db, mine: int, limit: int, lane_limits: dict[str, int] | None = None) -> tuple[bool, list, list, dict]:
     """Claim a free place in queue order, returning the same snapshot for a wait announcement."""
     _forget_dead(store, db, mine)
     jobs = db.execute("SELECT * FROM heavy ORDER BY id").fetchall()
     rule = rules(store, jobs)
-    ahead = _in_front(jobs, mine, rule)
-    if len(ahead) < limit and all(r["started"] for r in ahead):
+    blocked = _lane_waiters(store, jobs, lane_limits) if lane_limits else set()
+    ahead = [row for row in _in_front(jobs, mine, rule) if row["id"] not in blocked]
+    if mine not in blocked and len(ahead) < limit and all(r["started"] for r in ahead):
         db.execute("UPDATE heavy SET started = ? WHERE id = ?", (time.time(), mine))
         return True, [], jobs, rule
     return False, ahead, jobs, rule
 
 
-def _try_start(store: Store, mine: int, limit: int) -> tuple[bool, list]:
+def _try_start(store: Store, mine: int, limit: int, lane_limits: dict[str, int] | None = None) -> tuple[bool, list]:
     """Start now if fewer than *limit* jobs run and no waiting job is in front. Else (False, the jobs in front)."""
     with store.write() as db:
-        go, ahead, _, _ = _admit(store, db, mine, limit)
+        go, ahead, _, _ = _admit(store, db, mine, limit, lane_limits)
         return go, ahead
 
 
@@ -263,7 +279,7 @@ def _inside_heavy_job(store: Store) -> bool:
 
 
 @contextlib.contextmanager
-def place(ctx, agent: str, text: str, poll: float = POLL_SECONDS, wait: bool = True):
+def place(ctx, agent: str, text: str, poll: float = POLL_SECONDS, wait: bool = True, *, lane: str = ""):
     """Hold a heavy job place for as long as the `with` block runs, waiting in line for it first. Gives
     (the place's row id, its token). Inside a heavy job of this project it takes no place and gives (None, the outer
     job's token): queueing there would hold one place while waiting for another, and two such jobs at the limit
@@ -272,7 +288,11 @@ def place(ctx, agent: str, text: str, poll: float = POLL_SECONDS, wait: bool = T
     check's job: it goes ahead of the waiting jobs that are not."""
     store = ctx.store
     priority = os.environ.get(CHECK_ENV) == "1"
+    if lane and lane not in ctx.cfg.heavy_lanes:
+        raise PraxisError(f"Unknown heavy job lane {lane!r}. Set a limit for it in heavy_lanes in praxis.toml.")
     if _inside_heavy_job(store):
+        if lane and lane != job_lane(store, os.environ[TOKEN_ENV]):
+            raise PraxisError("A nested heavy job must use its outer job's lane. Put the lane on the outer command.")
         ctx.say("Already inside a heavy job: running this command directly, without taking another place.")
         yield None, os.environ[TOKEN_ENV]
         return
@@ -282,7 +302,7 @@ def place(ctx, agent: str, text: str, poll: float = POLL_SECONDS, wait: bool = T
     mine = None
     try:
         # A live heavy job with nothing written in its file belongs to an older Praxis (live.py); `order`: see rules.
-        store.stamp(handle, order=PLACED)
+        store.stamp(handle, order=PLACED, **({"lane": lane} if lane else {}))
         if not _try_lock(handle):
             raise RuntimeError("could not lock a brand-new heavy job file")
         limit, why = limit_now(ctx)  # measuring machine load stays outside the database lock
@@ -290,7 +310,7 @@ def place(ctx, agent: str, text: str, poll: float = POLL_SECONDS, wait: bool = T
             mine = _join(ctx, db, agent, token, text, priority)
             # Publish either a running job or an actual waiter. A second arrival must not see an
             # unstarted predecessor that could already have claimed the first of two free places.
-            go, ahead, jobs, rule = _admit(store, db, mine, limit)
+            go, ahead, jobs, rule = _admit(store, db, mine, limit, ctx.cfg.heavy_lanes)
         told = seen = None
         while not go:
             if not wait:
@@ -310,10 +330,12 @@ def place(ctx, agent: str, text: str, poll: float = POLL_SECONDS, wait: bool = T
             seen = _reread(ctx, seen)
             jobs = rows(store)
             rule = rules(store, jobs)
-            ahead, limit = _in_front(jobs, mine, rule), None
-            if all(r["started"] for r in ahead):  # first in line: only now does the limit decide anything
+            blocked = _lane_waiters(store, jobs, ctx.cfg.heavy_lanes) if ctx.cfg.heavy_lanes else set()
+            ahead = [row for row in _in_front(jobs, mine, rule) if row["id"] not in blocked]
+            limit = None
+            if mine not in blocked and all(r["started"] for r in ahead):  # first in line: only now does the limit decide anything
                 limit, why = limit_now(ctx)
-                go, ahead = _try_start(store, mine, limit)
+                go, ahead = _try_start(store, mine, limit, ctx.cfg.heavy_lanes)
         yield mine, token
     finally:
         if mine is not None:
@@ -327,7 +349,7 @@ def place(ctx, agent: str, text: str, poll: float = POLL_SECONDS, wait: bool = T
             pass
 
 
-def run(ctx, command: list[str], poll: float = POLL_SECONDS) -> int:
+def run(ctx, command: list[str], poll: float = POLL_SECONDS, *, lane: str = "") -> int:
     """Wait for a free heavy place, run *command*, return its exit code."""
     if command and command[0] == "--":
         command = command[1:]
@@ -335,7 +357,7 @@ def run(ctx, command: list[str], poll: float = POLL_SECONDS) -> int:
         raise PraxisError("Give the command to run, for example: praxis run --heavy pytest")
     agent = os.environ.get("PRAXIS_AGENT") or agents.agent_here(ctx) or "(nobody)"
     text = command[0] if len(command) == 1 else subprocess.list2cmdline(command)
-    with place(ctx, agent, text, poll) as (mine, token):
+    with place(ctx, agent, text, poll, lane=lane) as (mine, token):
         return _execute(ctx, command, text, agent, mine, token)
 
 

@@ -277,6 +277,13 @@ and its output goes to a log in `.git/praxis/logs/`; `praxis run --heavy` ends w
 If a runner crashes or its terminal is closed, Praxis notices it is gone and frees its place. `praxis status` lists
 the running and waiting heavy jobs with the agent and how long ago each started or joined.
 
+**Resource limits.** Set `heavy_lanes = { gpu = 1, cpu = 1 }` in `praxis.toml` and run, for example,
+`praxis run --heavy --lane gpu node desktop/smoke.js`. Each tagged command counts toward both
+`heavy_jobs` and its lane limit. When a GPU lane is full, other eligible jobs can still take a free
+heavy-job place. Untagged commands use only the global limit. Put the lane on the outer command when
+heavy jobs are nested. Tag every job that uses the resource to enforce its lane limit. Update the project's
+Praxis runners before enabling this setting, since older versions reject an unfamiliar configuration key.
+
 **The order of the line.** A heavy job started from inside a landing's check goes first, because a whole batch of
 agents may be waiting on that landing. Praxis sets `PRAXIS_CHECK=1` for the check command (a batch's check too),
 and a `praxis run --heavy` that sees it joins ahead of the waiting jobs that do not come from a
@@ -293,7 +300,7 @@ is run. Wait until one of them has started, or put the work into fewer, larger j
 refused and do not count, and neither do jobs with no agent's name on them (started in the main folder, or the full
 check).
 
-**A waiting job follows `praxis.toml`.** Change `heavy_jobs`, `heavy_max` or `heavy_min` in the main folder's
+**A waiting job follows `praxis.toml`.** Change `heavy_jobs`, `heavy_max`, `heavy_min` or `heavy_lanes` in the main folder's
 `praxis.toml` and the jobs already waiting go by the new values at their next look, and say so. You do not have to
 stop and restart them.
 

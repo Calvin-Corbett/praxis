@@ -51,6 +51,7 @@ class Config:
     share: list[str] = field(default_factory=list)
     exclusive_code: bool = False
     heavy_jobs: int | str = 2  # a number, or "auto": sized from the machine's load each time a job asks
+    heavy_lanes: dict[str, int] = field(default_factory=dict)
     heavy_max: int = 0  # the most places "auto" may use; 0 means half the CPU cores, at least 2
     heavy_min: int = 0  # the fewest places "auto" gives; 0 means 2 on a machine with 8 or more cores, else 1
     heavy_waiting_per_agent: int = 3  # the most heavy jobs one agent may have WAITING in line; 0 means no cap
@@ -121,6 +122,13 @@ def _suggest_check(root: Path) -> str:
     return ""
 
 
+def _heavy_lanes_line(limits: dict[str, int]) -> str:
+    if not limits:
+        return "# heavy_lanes = { gpu = 1 }"
+    entries = ", ".join(f"{_q(name)} = {limit}" for name, limit in limits.items())
+    return f"heavy_lanes = {{ {entries} }}"
+
+
 def _q(text: str) -> str:
     return json.dumps(text)  # a JSON string is a valid TOML basic string
 
@@ -162,6 +170,8 @@ exclusive_code = {"true" if cfg.exclusive_code else "false"}
 # above heavy_max (default: half the CPU cores, at least 2) and never below heavy_min (default: 2 on a machine
 # with 8 or more cores, else 1). A job already waiting picks up a change to these three without being restarted.
 heavy_jobs = {_q(cfg.heavy_jobs) if isinstance(cfg.heavy_jobs, str) else cfg.heavy_jobs}
+# Optional per-resource limits inside the global heavy_jobs cap.
+{_heavy_lanes_line(cfg.heavy_lanes)}
 {_heavy_bounds(cfg)}
 # The most heavy jobs one agent may have WAITING in line at once: one more is refused, with the list of the ones
 # waiting. 0 means no cap. The heavy jobs of a landing's check are never refused, and they go first.
@@ -618,13 +628,14 @@ _KINDS = {"main_branch": str, "check": str, "check_may_change": list, "assets": 
           "land_method": str, "enough_after": int, "stale_after_hours": float, "branch_prefix": str, "shell_fix": bool,
           "setup": str, "share": list, "after_land": str, "after_done": str, "commit_trailers": list,
           "env": dict, "exclusive_code": bool, "heavy_jobs": "jobs", "heavy_max": int, "batch_max": int,
-          "heavy_min": int, "heavy_waiting_per_agent": int,
+          "heavy_min": int, "heavy_waiting_per_agent": int, "heavy_lanes": "lanes",
           "generated": "tables", "checks": "tables", "full_check": str, "full_check_every": int,
           "full_check_confirm": bool,
           "speculate": bool, "audit_every": int, "checks_together": bool, "check_folder": str}
 _KIND_WORDS = {str: 'text in quotes, like "main"', list: 'a list in square brackets, like ["*.png", "*.wav"]',
                int: "a whole number, like 3", float: "a number, like 24",
                dict: 'a table of names and text values, like { TEMP = "D:/tmp" }',
+               "lanes": "a table of lowercase lane names and positive whole numbers, like { gpu = 1 }",
                bool: "true or false", "jobs": 'a whole number, like 2, or "auto"', "tables": 'a list of tables in square brackets, like [{ path = "a.js", ... }]'}
 
 
@@ -640,6 +651,12 @@ def _typed(name: str, value):
         ok = isinstance(value, bool)
     elif kind == "jobs":
         ok = (isinstance(value, int) and not isinstance(value, bool)) or isinstance(value, str)
+    elif kind == "lanes":
+        ok = isinstance(value, dict) and all(
+            isinstance(name, str) and re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", name)
+            and type(limit) is int and limit > 0
+            for name, limit in value.items()
+        )
     elif kind == "tables":
         ok = isinstance(value, list)
     elif kind is int:
