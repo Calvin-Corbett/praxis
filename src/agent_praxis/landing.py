@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import locale
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -245,7 +246,7 @@ def _take_turn(ctx: Ctx, row, folder: Path, progress: dict, finish: bool, line, 
             undone = [] if clashes or ctx.cfg.exclusive_code else _undoes_landed_work(ctx, row, folder, base,
                                                                                        landing_changes)
             if undone:
-                return _fail(ctx, row, "undo", "it would undo work that landed after it started",
+                return _fail(ctx, row, "undo", "it would restore an older version of shared code",
                              "Landing this would put these files back to an older version, undoing newer work "
                              "in main:\n" + "\n".join(undone)
                              + "\nTake the newest main version of each: in your folder run\n"
@@ -355,6 +356,8 @@ def _undoes_landed_work(ctx: Ctx, row, folder: Path, base: str, changed: list[st
     landed = ctx.store.rows("SELECT agent, commit_id FROM landings WHERE ok = 1 AND commit_id IS NOT NULL "
                             "ORDER BY id DESC LIMIT 50")
     lines = []
+    revert_target = None
+    checked_revert = False
     for path in changed[:200]:
         if paths.is_asset(path, ctx.cfg.assets):
             continue  # asset files are one agent at a time: the claims check covers them
@@ -366,12 +369,43 @@ def _undoes_landed_work(ctx: Ctx, row, folder: Path, base: str, changed: list[st
         if not older or older[0] == 0:
             continue
         newer_commit = versions[0][0]  # the newest change to it in main, which landing would throw away
+        if not checked_revert:
+            revert_target = _explicit_revert_target(row, folder, base, ref)
+            checked_revert = True
+        if newer_commit == revert_target:
+            continue
         agent = _landing_holding(folder, newer_commit, landed)
         if agent == row["name"]:
             continue  # its own earlier landing: taking that back is its own business
         whose = f"{agent}'s landing" if agent else "newer work in main"
         lines.append(f"  - {path} (undoing {whose})")
     return lines
+
+
+def _explicit_revert_target(row, folder: Path, base: str, ref: str) -> str | None:
+    """Recognize a standalone, exact Git revert of a commit already present at branch creation."""
+    message = gitops.git(["log", "-1", "--format=%B", ref], folder).stdout
+    match = re.search(r"^This reverts commit ([0-9a-f]{40,64})\.$", message, re.MULTILINE)
+    if not match:
+        return None
+    target = match[1]
+    reflog = gitops.git(
+        ["reflog", "show", "--format=%H%x09%gs", f"refs/heads/{row['branch']}"],
+        folder, check=False,
+    ).stdout.splitlines()
+    if not reflog:
+        return None
+    started, _, action = reflog[-1].partition("\t")
+    if not action.startswith("branch: Created from "):
+        return None
+    if not gitops.is_ancestor(folder, target, started) or not gitops.is_ancestor(folder, target, base):
+        return None
+    raw = ["diff", "--raw", "--no-abbrev", "--no-renames"]
+    inverse = gitops.git([*raw, target, f"{target}^"], folder, check=False)
+    actual = gitops.git([*raw, f"{ref}^", ref], folder, check=False)
+    if inverse.returncode or actual.returncode or inverse.stdout != actual.stdout:
+        return None
+    return target
 
 
 def _versions_in_main(folder: Path, base: str, path: str) -> list[tuple[str, str]]:

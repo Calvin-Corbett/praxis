@@ -394,7 +394,7 @@ def _fail_undo(ctx: Ctx, row, undone: list[str]) -> bool:
         ctx,
         row,
         "undo",
-        "it would undo work that landed after it started",
+        "it would restore an older version of shared code",
         "Landing this would put these files back to an older version, undoing newer work in main:\n"
         + "\n".join(undone)
         + "\nTake the newest main version of each: in your folder run\n"

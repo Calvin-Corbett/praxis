@@ -154,6 +154,33 @@ def test_putting_a_shared_file_back_to_an_older_version_is_refused(project):
     assert "line 3 engine" in git(project, "show", "main:scripts/player.gd"), "engine's work is still in main"
 
 
+@pytest.mark.parametrize("start_before_target", [False, True])
+def test_explicit_revert_requires_target_in_original_workspace_base(project, start_before_target):
+    path = "scripts/player.gd"
+    commit_in_main(project, path, PLAYER)
+    assert praxis("start", "engine", "physics", path)[0] == 0
+    if start_before_target:
+        assert praxis("start", "rollback", "restore verified physics", path)[0] == 0
+    edit(folder(project, "engine") / path, PLAYER.replace("line 3\n", "line 3 engine\n"))
+    assert praxis("land", "engine")[0] == 0
+    target = git(project, "rev-parse", "main")
+    if start_before_target:
+        git(folder(project, "rollback"), "rebase", "main")
+    else:
+        assert praxis("start", "rollback", "restore verified physics", path)[0] == 0
+    git(folder(project, "rollback"), "-c", "commit.gpgsign=false", "revert", "--no-edit", target)
+
+    code, output = praxis("land", "rollback")
+
+    if start_before_target:
+        assert code == 2 and "undoing engine's landing" in output, output
+        assert git(project, "rev-parse", "main") == target
+        return
+    assert code == 0, output
+    assert git(project, "show", f"main:{path}") == PLAYER.strip()
+    git(project, "merge-base", "--is-ancestor", target, "main")
+
+
 # 2. Generated files -----------------------------------------------------------------------------------------------
 
 def _set_up_generator(project) -> None:

@@ -6,6 +6,7 @@
 
 - Explain how to diagnose an unusable parent Git repository and explicitly initialize a separate project.
 - Preserve Git’s commit error and explain how to fix signing or make the setup commit yourself.
+- Let an agent land a plain `git revert` of a landing that was already in main when its folder was made.
 
 ## 0.5.0
 
