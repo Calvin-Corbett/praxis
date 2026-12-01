@@ -1,13 +1,34 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
 
-- Report Git signing failures during checks and landings without treating them as merge conflicts or counting them against the agent.
+This release adds a limit per resource for heavy jobs, lets an agent land a plain `git revert` of a bad landing,
+and explains Git signing failures and Windows batch shims instead of failing without a reason.
+No change to the database: 0.6.0 and 0.5.0 work side by side in one project.
 
-- Explain how to diagnose an unusable parent Git repository and explicitly initialize a separate project.
-- Preserve Git’s commit error and explain how to fix signing or make the setup commit yourself.
-- `heavy_lanes` in `praxis.toml` and `praxis run --heavy --lane <name>`: a limit per resource (one GPU job at a time, say) inside the `heavy_jobs` limit.
-- Let an agent land a plain `git revert` of a landing that was already in main when its folder was made.
+### New
+- **Heavy job lanes: a limit per resource inside `heavy_jobs`.** Set `heavy_lanes = { gpu = 1, cpu = 1 }` in
+  `praxis.toml` and run `praxis run --heavy --lane gpu <command>`. A job with a lane counts toward `heavy_jobs` and
+  toward its lane's limit; a job waiting for a full lane does not hold up the jobs behind it that can take a free
+  place. Jobs without a lane use only `heavy_jobs`. A heavy job started inside another may reuse the outer job's
+  lane but not switch lanes, and a lane that is not in `heavy_lanes` is refused. `praxis status` shows the lane
+  limits and each job's lane, and a waiting job follows a changed `heavy_lanes` without being restarted. Older
+  Praxis versions refuse a `praxis.toml` with this setting and do not know lanes: update every Praxis that runs in
+  the project before you set it.
+
+### Fixed
+- **An agent can land a `git revert` of a landing.** Praxis refused any landing that puts a shared file back to an
+  older version in main, so an agent asked to undo a bad landing with `git revert` (what Praxis suggests when the
+  full check fails) was refused as well. A landing whose last commit is an unchanged `git revert` of a commit that
+  was already in main when the agent's folder was made now lands. Newer changes to the same files are still
+  protected, and the refusal now reads "it would restore an older version of shared code".
+- **Git signing failures are explained.** When Git cannot sign a commit (during `praxis init`, before a check, or
+  during a landing), Praxis now shows Git's own error and how to fix signing or make the commit yourself, and a
+  landing does not treat it as a merge conflict or count it against the agent. `praxis init` also explains how to
+  diagnose an unusable parent Git repository and how to start a separate project.
+- **`npm` in a multi-word heavy job on Windows.** `praxis run --heavy -- npm --prefix "<folder>" run build` now
+  runs npm's own script with Node directly instead of the `npm.cmd` batch shim, so arguments with spaces arrive
+  intact. For other batch shims Praxis explains that it needs the real program for a multi-word command.
 
 ## 0.5.0
 

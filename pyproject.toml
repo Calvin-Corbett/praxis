@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agent-praxis"
-version = "0.5.0"
+version = "0.6.0"
 description = "Coordinate coding agents in Git worktrees with file claims, asset locks, checked batch landings, and a shared queue for heavy jobs."
 readme = "README.md"
 requires-python = ">=3.10"

@@ -9,7 +9,7 @@ When work is ready, the landing queue checks it against the latest main branch. 
 together, reuse passing checks when their inputs match, and limit how many heavy jobs share the machine.
 Run `praxis status` to see who is working, what is waiting, and which changes need attention.
 
-[Praxis 0.5.0 release notes](https://github.com/Calvin-Corbett/praxis/releases/tag/v0.5.0) · [Changelog](CHANGELOG.md)
+[Praxis 0.6.0 release notes](https://github.com/Calvin-Corbett/praxis/releases/tag/v0.6.0) · [Changelog](CHANGELOG.md)
 
 Agents can share a text file. If two changes conflict, Praxis identifies the files and the landing they
 conflict with. A failed check returns its output to the agent and preserves its work. Repeated failures pause
