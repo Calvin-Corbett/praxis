@@ -376,7 +376,9 @@ def test_an_edit_no_check_reads_costs_the_other_agents_no_second_check(project, 
 
 def test_an_edit_to_a_file_a_check_reads_is_never_taken_for_a_pass(project, tmp_path):
     gates = _a_check_for_each(project, tmp_path)
-    started = lambda: named_runs(tmp_path)
+    def started():
+        return named_runs(tmp_path)
+
     procs = _both_in_line_then_edit(project, started, "scripts/alice.gd", "# edited while the check ran\n")
     (gates / "all").write_text("go")
     codes, outs = finish(procs)
