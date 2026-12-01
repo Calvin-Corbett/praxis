@@ -7,6 +7,7 @@ import time
 import uuid
 from contextlib import contextmanager
 
+import pytest
 from conftest import praxis, praxis_process
 
 from agent_praxis import heavy
@@ -92,40 +93,41 @@ def test_a_job_with_a_free_place_is_already_running_when_it_first_appears(projec
     assert committed_states and all(committed_states), committed_states
 
 
-def test_a_third_job_waits_while_two_run_and_says_so(project, tmp_path):
-    _set_limit(project, 2)
+@pytest.mark.parametrize("limit", [1, 2])
+def test_next_heavy_job_waits_until_a_slot_opens(project, tmp_path, limit):
+    _set_limit(project, limit)
     stop = tmp_path / "stop"
     sleeper = _py(f"import os, time\nwhile not os.path.exists(r'{stop}'): time.sleep(0.1)")
-    first = praxis_process(project, "run", "--heavy", *sleeper)
-    second = praxis_process(project, "run", "--heavy", *sleeper)
-    third = None
+    holders = [praxis_process(project, "run", "--heavy", *sleeper) for _ in range(limit)]
+    waiting = None
     try:
         store = Store(project / ".git" / "praxis")
         try:
             deadline = time.time() + 60
             # A job is in the line a moment before it starts: wait for both to have started, not just to be there.
-            while time.time() < deadline and len([r for r in heavy.rows(store) if r["started"]]) < 2:
+            while time.time() < deadline and len([r for r in heavy.rows(store) if r["started"]]) < limit:
                 time.sleep(0.2)
-            assert len([r for r in heavy.rows(store) if r["started"]]) == 2
-            third = praxis_process(project, "run", "--heavy", *_py("print('third ran')"))
+            assert len([r for r in heavy.rows(store) if r["started"]]) == limit
+            waiting = praxis_process(project, "run", "--heavy", *_py("print('waiting job ran')"))
             deadline = time.time() + 60
-            while time.time() < deadline and len(heavy.rows(store)) < 3:
+            while time.time() < deadline and len(heavy.rows(store)) < limit + 1:
                 time.sleep(0.2)
             rows = heavy.rows(store)
-            assert [bool(r["started"]) for r in rows] == [True, True, False]
+            assert [bool(r["started"]) for r in rows] == [True] * limit + [False]
             _code, status = praxis("status")
-            assert "HEAVY JOBS" in status and status.count("running:") == 2 and "waiting:" in status, status
-            assert third.poll() is None  # still waiting in line
+            assert "HEAVY JOBS" in status and status.count("running:") == limit and "waiting:" in status, status
+            assert waiting.poll() is None
         finally:
             store.close()
         stop.write_text("go")
-        outs = [p.communicate(timeout=120)[0] for p in (first, second, third)]
-        assert [p.returncode for p in (first, second, third)] == [0, 0, 0], outs
-        assert "Waiting in line for a heavy job place" in outs[2], outs
-        assert "Waiting in line" not in outs[0] and "Waiting in line" not in outs[1]
+        processes = [*holders, waiting]
+        outs = [p.communicate(timeout=120)[0] for p in processes]
+        assert [p.returncode for p in processes] == [0] * (limit + 1), outs
+        assert "Waiting in line for a heavy job place" in outs[-1], outs
+        assert all("Waiting in line" not in out for out in outs[:-1]), outs
     finally:
         stop.write_text("go")
-        for p in (first, second, third):
+        for p in (*holders, waiting):
             if p is not None and p.poll() is None:
                 p.wait(timeout=60)
 
