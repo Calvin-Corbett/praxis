@@ -10,6 +10,7 @@ from __future__ import annotations
 import ntpath
 import os
 import re
+import shutil
 import sys
 from pathlib import Path
 
@@ -315,6 +316,32 @@ def test_a_heavy_job_runs_the_swapped_command_both_ways(project, swapped):
     assert log.startswith("$ bash job.sh\nProgram: THE-PROGRAM\nNOTE-SAID\n\n") and "RAN-INSTEAD" in log
     code, out = praxis("run", "--heavy", "bash job.sh")  # one word: a shell line
     assert code == 0 and ("bash job.sh", True) in swapped, out
+
+
+@pytest.mark.skipif(os.name != "nt", reason="requires Windows npm.cmd")
+def test_heavy_npm_runs_package_in_spaced_path(project):
+    shim = shutil.which("npm.cmd")
+    if shim is None:
+        pytest.skip("npm.cmd is not installed")
+    node_dir = Path(shim).parent
+    if not (node_dir / "node.exe").is_file() or not (
+        node_dir / "node_modules/npm/bin/npm-cli.js"
+    ).is_file():
+        pytest.skip("requires the standard Node/npm installation layout")
+
+    package = project / "desktop package"
+    package.mkdir()
+    (package / "package.json").write_text(
+        '{"scripts":{"proof":"node proof.cjs"}}', encoding="utf-8"
+    )
+    (package / "proof.cjs").write_text(
+        'console.log("PRAXIS_NPM_PREFIX_OK", process.cwd());', encoding="utf-8"
+    )
+
+    code, out = praxis("run", "--heavy", "--", "npm", "--prefix", str(package), "run", "proof")
+
+    assert code == 0, out
+    assert f"PRAXIS_NPM_PREFIX_OK {package}" in _log(project, "*-heavy-*.log")
 
 
 def test_shell_fix_false_reaches_every_place(project, swapped):
